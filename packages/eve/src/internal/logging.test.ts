@@ -340,3 +340,54 @@ describe("logError", () => {
     });
   });
 });
+
+describe("console error content policy", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([undefined, true])("prints full error content when outputs are recorded (%s)", (allowed) => {
+    vi.spyOn(context, "active").mockReturnValue(
+      allowed === undefined ? ROOT_CONTEXT : withErrorContent(ROOT_CONTEXT, allowed),
+    );
+    createLogger("harness.tool-loop").error("tool execution failed", {
+      error: new Error("SENSITIVE_EXAMPLE_TEXT"),
+    });
+
+    const call = errorSpy.mock.calls[0];
+    expect(call).toBeDefined();
+    const [, payload] = call!;
+    expect(payload).toMatchObject({
+      error: {
+        message: expect.stringContaining("SENSITIVE_EXAMPLE_TEXT"),
+        errorId: expect.any(String),
+      },
+    });
+  });
+
+  it("redacts message and detail from console errors when outputs are not recorded", () => {
+    vi.spyOn(context, "active").mockReturnValue(withErrorContent(ROOT_CONTEXT, false));
+    const logger = createLogger("harness.tool-loop");
+    logger.error("tool execution failed", { error: new Error("SENSITIVE_EXAMPLE_TEXT") });
+    logger.error("tool execution failed", { error: new TypeError("SENSITIVE_EXAMPLE_TEXT") });
+    logError(logger, "tool execution failed", new Error("SENSITIVE_EXAMPLE_TEXT"));
+
+    expect(errorSpy).toHaveBeenCalledTimes(3);
+    for (const call of errorSpy.mock.calls) {
+      expect(call).toBeDefined();
+      const [, payload] = call!;
+      expect(JSON.stringify(payload)).not.toContain("SENSITIVE_EXAMPLE_TEXT");
+      expect(payload).toMatchObject({ error: { errorId: expect.any(String) } });
+      expect(payload.error).not.toHaveProperty("message");
+      expect(payload.error).not.toHaveProperty("detail");
+    }
+    const [, typedPayload] = errorSpy.mock.calls[1]!;
+    expect(typedPayload).toMatchObject({ error: { name: "TypeError" } });
+  });
+});

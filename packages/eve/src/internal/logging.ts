@@ -190,7 +190,30 @@ function write(level: LogLevel, namespace: string, message: string, fields?: Log
     sink(line);
     return;
   }
-  sink(line, renderFields(fields));
+  const rendered = renderFields(fields);
+  sink(line, currentCapture()?.recordOutputs === false ? redactErrorFields(rendered) : rendered);
+}
+
+/**
+ * Strip error content (message, detail) from rendered fields when the trace
+ * policy turns output recording off, mirroring recordOnActiveSpan. Keeps the
+ * errorId (and name when present) so console lines stay correlatable without
+ * leaking user content into stdout log pipelines.
+ */
+function redactErrorFields(fields: JsonObject): JsonObject {
+  const out: Record<string, JsonValue> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (isObject(value) && typeof value.errorId === "string") {
+      const redacted: Record<string, JsonValue> = { errorId: value.errorId };
+      if (typeof value.name === "string") {
+        redacted.name = value.name;
+      }
+      out[key] = redacted;
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
 }
 
 function renderFields(fields: LogFields): JsonObject {
