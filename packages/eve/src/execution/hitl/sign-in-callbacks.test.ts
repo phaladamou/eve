@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ContextContainer } from "#context/container.js";
 import type { SessionStore } from "#execution/step-session.js";
-import { authHookToken, CallbackBaseUrlKey } from "#harness/authorization.js";
+import { authHookToken, CallbackBaseUrlKey } from "#harness/authorization-attempts.js";
 import { interactionSettled } from "#harness/interaction-facts.js";
 import { transition } from "#harness/session-machine/commit.js";
 import type { SessionView } from "#harness/session-machine/view.js";
@@ -70,7 +70,7 @@ function parentStep() {
     relayedRequestIds: new Set(),
     responders: {},
     signIns: [],
-    turn: { remembered: {}, suspended: [] },
+    turn: { batches: [], remembered: {} },
   };
   return {
     ctx,
@@ -92,7 +92,7 @@ describe("applyEndingSignIns", () => {
       const { ctx, store } = parentStep();
       const change = transition({
         events: [interactionSettled("shown", outcome, { reason })],
-        turn: { remembered: {}, suspended: [] },
+        turn: { batches: [], remembered: {} },
       });
       await applyEndingSignIns(ctx, store, change);
       expect(resumed, outcome).toEqual([
@@ -112,7 +112,7 @@ describe("applyEndingSignIns", () => {
         store,
         transition({
           events: [interactionSettled("shown", outcome)],
-          turn: { remembered: {}, suspended: [] },
+          turn: { batches: [], remembered: {} },
         }),
       );
       expect(resumed, outcome).toEqual([]);

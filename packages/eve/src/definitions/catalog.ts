@@ -1,62 +1,60 @@
 import type { OfferedCatalogTools } from "#context/keys.js";
 import { catalogReach, catalogTools } from "#execution/catalog/catalog-tools.js";
 import { catalogAnnouncements } from "#execution/catalog/listing.js";
-import { type Callable, callableOf } from "#execution/catalog/step-catalog.js";
+import { buildStepCatalog, type Callable, callableOf } from "#execution/catalog/step-catalog.js";
 import {
   changedSkillAnnouncements,
   dynamicSkillAnnouncements,
 } from "#execution/skills/instructions.js";
-import { type Definition, type DefinitionContext, once } from "./definition.js";
+import { cachedSlot } from "./cached-slot.js";
+import type { HarnessLayer, InternalLayerRun } from "./harness/stack.js";
 import { modelSkillRootOf } from "./skills.js";
 
-export const catalog: Definition = {
-  contribute: (ctx) => {
-    const { step } = ctx;
-    if (step === undefined) return {};
-    return {
-      arrange: (draft) => {
-        const reached = once(async () => {
-          const table = await draft.tools();
-          const callable = callableOf({
-            ctx: ctx.container,
-            endsTurn: step.endsTurn,
-            session: step.session,
-            table,
-          });
-          return { callable, offered: await offered(ctx, callable), table };
-        });
-        return {
-          tools: async () => {
-            const { callable, offered, table } = await reached();
-            const added = [
-              ...catalogTools(callable, offered, {
-                catalog: catalogAnnouncements(callable),
-                skills: {
-                  ...dynamicSkillAnnouncements(
-                    [...callable.skills.values()].filter(({ source }) => source !== undefined),
-                    { skillRoot: modelSkillRootOf(ctx.container) },
-                  ),
-                  ...(ctx.call?.skillCatalog === undefined
-                    ? {}
-                    : changedSkillAnnouncements(ctx.call.skillCatalog, ctx.call.record)),
-                },
-              }),
-            ].filter(([name]) => !table.entries.has(name));
-            return { ...table, entries: new Map([...table.entries, ...added]) };
-          },
-        };
-      },
-    };
+const SPEC = { id: "eve.catalog", label: "eve's catalog tools" };
+
+export const catalogLayer: HarnessLayer = {
+  ...SPEC,
+  resolveTools: async (run, below) => {
+    const table = await below();
+    const step = run.where.step;
+    if (step === undefined) return table;
+    const callable = callableOf({
+      ctx: run.container,
+      endsTurn: step.endsTurn,
+      session: step.session,
+      table,
+    });
+    const offeredTools = await offered(run, callable);
+    const added = [
+      ...catalogTools(callable, offeredTools, {
+        catalog: catalogAnnouncements(callable),
+        skills: {
+          ...dynamicSkillAnnouncements(
+            [...callable.skills.values()].filter(({ source }) => source !== undefined),
+            { skillRoot: modelSkillRootOf(run.container) },
+          ),
+          ...(run.where.call?.skillCatalog === undefined
+            ? {}
+            : changedSkillAnnouncements(run.where.call.skillCatalog, run.where.call.record)),
+        },
+      }),
+    ].filter(([name]) => !table.entries.has(name));
+    const withCatalog = { ...table, entries: new Map([...table.entries, ...added]) };
+    const built = buildStepCatalog({
+      ctx: run.container,
+      endsTurn: step.endsTurn,
+      session: step.session,
+      table: withCatalog,
+    });
+    return { ...withCatalog, catalog: built };
   },
-  id: "eve.catalog",
-  label: "eve's catalog tools",
 };
 
-async function offered(ctx: DefinitionContext, callable: Callable): Promise<OfferedCatalogTools> {
+async function offered(run: InternalLayerRun, callable: Callable): Promise<OfferedCatalogTools> {
   const reach = catalogReach(callable);
-  const kept = await ctx.keep((_evaluation, previous) => {
-    const offered = union(reach, previous as OfferedCatalogTools | null | undefined);
-    return Object.values(offered).includes(true) ? { value: { ...offered } } : null;
+  const kept = await cachedSlot(run, SPEC, (_evaluation, previous) => {
+    const combined = union(reach, previous as OfferedCatalogTools | null | undefined);
+    return Object.values(combined).includes(true) ? { value: { ...combined } } : null;
   });
   return union(reach, kept?.value as OfferedCatalogTools | null | undefined);
 }

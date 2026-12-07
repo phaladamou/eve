@@ -47,7 +47,8 @@ import type {
 import { workflowToolRunFailureOutput } from "#execution/tools/workflow/owner-inbox.js";
 import { readHitlState } from "#harness/hitl/index.js";
 import type { Transition } from "#harness/session-machine/commit.js";
-import { endTask, finishRun, settleTask } from "#harness/session-machine/transitions.js";
+import { endTask, settleTask } from "#harness/session-machine/host-transitions.js";
+import { finishRun } from "#harness/session-machine/transitions.js";
 import { lateTaskSpend, taskSpend } from "#harness/session-machine/runs.js";
 import {
   storedProjection,

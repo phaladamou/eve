@@ -10,6 +10,7 @@ import {
 import { CheckpointRefusal, refuse } from "#backcompat/checkpoints/checkpoint-refusal.js";
 import { REACTIONS_STATE_KEY } from "#definitions/continuation.js";
 import { isObject } from "#shared/guards.js";
+import { SESSION_STATE_KEYS } from "#kernel/session-state.js";
 import type { JsonValue } from "#shared/json.js";
 import {
   DELIVERY_IDEMPOTENCY_WINDOW,
@@ -30,11 +31,230 @@ const CHECKPOINT_UPGRADES: Readonly<
   Record<number, (checkpoint: CheckpointRecord) => CheckpointRecord>
 > = {
   18: (checkpoint) => withDefinitionRecords(withoutStoredPrompt(checkpoint)),
+  19: (checkpoint) => withTurnBatches(checkpoint),
 };
 
 const OFFERED_CATALOG_TOOLS_KEY = "eve.offeredCatalogTools";
 const HISTORY_STATE_KEY = "eve.historyState";
 const CATALOG_SLOT = "eve.catalog";
+const TURN_STATE_KEY = SESSION_STATE_KEYS.turnState;
+const PROJECTION_STATE_KEY = SESSION_STATE_KEYS.sessionProjection;
+
+function withTurnBatches(checkpoint: CheckpointRecord): CheckpointRecord {
+  const sessionState = checkpoint.sessionState;
+  if (!isObject(sessionState) || !isObject(sessionState.snapshot)) return checkpoint;
+  const snapshot = sessionState.snapshot;
+  if (!isObject(snapshot.session) || !isObject(snapshot.session.state)) return checkpoint;
+  const state = snapshot.session.state;
+  const rawTurn = state[TURN_STATE_KEY];
+  if (!isObject(rawTurn)) return checkpoint;
+  if (
+    Array.isArray(rawTurn.batches) &&
+    rawTurn.suspended === undefined &&
+    rawTurn.continuations === undefined &&
+    rawTurn.programs === undefined
+  ) {
+    return checkpoint;
+  }
+  const projection = state[PROJECTION_STATE_KEY];
+  const interactions =
+    isObject(projection) && isObject(projection.view) && isObject(projection.view.interactions)
+      ? projection.view.interactions
+      : {};
+  const drivers = new Map<string, CheckpointRecord>();
+  if (Array.isArray(rawTurn.continuations)) {
+    for (const entry of rawTurn.continuations) {
+      if (!isObject(entry) || typeof entry.callId !== "string") continue;
+      const { callId, ...driver } = entry;
+      drivers.set(callId, driver);
+    }
+  }
+  if (Array.isArray(rawTurn.programs)) {
+    for (const program of rawTurn.programs) {
+      if (!isObject(program) || typeof program.callId !== "string" || drivers.has(program.callId))
+        continue;
+      drivers.set(program.callId, {
+        kind: "code-mode",
+        onSteer: "cancel",
+        state: program,
+        version: 1,
+      });
+    }
+  }
+  const suspended = Array.isArray(rawTurn.suspended) ? rawTurn.suspended : [];
+  const batches = suspended
+    .filter(isObject)
+    .map((step) => legacyStepToBatch(step, drivers, interactions));
+  const {
+    continuations: _continuations,
+    programs: _programs,
+    suspended: _suspended,
+    ...restTurn
+  } = rawTurn;
+  return {
+    ...checkpoint,
+    sessionState: {
+      ...sessionState,
+      snapshot: {
+        ...snapshot,
+        session: {
+          ...snapshot.session,
+          state: {
+            ...state,
+            [TURN_STATE_KEY]: { ...restTurn, batches },
+          },
+        },
+      },
+    },
+  };
+}
+
+function legacyStepToBatch(
+  step: CheckpointRecord,
+  drivers: Map<string, CheckpointRecord>,
+  interactions: CheckpointRecord,
+): CheckpointRecord {
+  const work = new Map<string, { call: CheckpointRecord; phase: CheckpointRecord }>();
+  const settled = (callId: string) => work.get(callId)?.phase.kind === "settled";
+  const callOf = (call: CheckpointRecord): CheckpointRecord => ({
+    input: isObject(call.input) && !Array.isArray(call.input) ? call.input : {},
+    toolName: String(call.toolName),
+    ...(call.version !== undefined && { version: call.version }),
+  });
+  const messages = Array.isArray(step.messages) ? step.messages : [];
+  for (const message of messages) {
+    if (!isObject(message) || message.role !== "assistant" || !Array.isArray(message.content))
+      continue;
+    for (const part of message.content) {
+      if (
+        !isObject(part) ||
+        part.type !== "tool-call" ||
+        part.providerExecuted === true ||
+        typeof part.toolCallId !== "string" ||
+        typeof part.toolName !== "string"
+      )
+        continue;
+      work.set(part.toolCallId, { call: callOf(part), phase: { kind: "pending" } });
+    }
+  }
+  for (const message of messages) {
+    if (
+      !isObject(message) ||
+      (message.role !== "tool" && message.role !== "assistant") ||
+      !Array.isArray(message.content)
+    )
+      continue;
+    for (const part of message.content) {
+      if (!isObject(part) || part.type !== "tool-result" || typeof part.toolCallId !== "string")
+        continue;
+      const existing = work.get(part.toolCallId);
+      if (existing === undefined) continue;
+      existing.phase = {
+        kind: "settled",
+        result: part.output,
+        ...(part.skillLoad !== undefined && { skillLoad: part.skillLoad }),
+      };
+    }
+  }
+  const approvedIds = new Set<string>();
+  if (Array.isArray(step.approved)) {
+    for (const entry of step.approved) {
+      if (!isObject(entry) || !isObject(entry.call) || typeof entry.call.callId !== "string")
+        continue;
+      const callId = entry.call.callId;
+      approvedIds.add(callId);
+      const signIns = Array.isArray(entry.signIns) ? entry.signIns.filter(isObject) : [];
+      const clearing = {
+        ...(entry.interactionId !== undefined && { interactionId: entry.interactionId }),
+        ...(entry.responder !== undefined && { responder: entry.responder }),
+      };
+      work.set(callId, {
+        call: callOf(entry.call),
+        phase: settled(callId)
+          ? work.get(callId)!.phase
+          : signIns.length > 0
+            ? { ...clearing, kind: "awaiting_sign_in", signIns }
+            : { ...clearing, kind: "ready" },
+      });
+    }
+  }
+  const responseAuth = new Set(
+    Array.isArray(step.responseAuthRequiredRequestIds)
+      ? step.responseAuthRequiredRequestIds.filter((id): id is string => typeof id === "string")
+      : [],
+  );
+  if (Array.isArray(step.requests)) {
+    for (const ask of step.requests) {
+      if (
+        !isObject(ask) ||
+        !isObject(ask.call) ||
+        typeof ask.call.callId !== "string" ||
+        typeof ask.interactionId !== "string"
+      )
+        continue;
+      const callId = ask.call.callId;
+      const row = Object.hasOwn(interactions, ask.interactionId)
+        ? interactions[ask.interactionId]
+        : undefined;
+      const open = !(isObject(row) && row.status === "settled");
+      work.set(callId, {
+        call: callOf(ask.call),
+        phase:
+          !settled(callId) && !approvedIds.has(callId) && open
+            ? {
+                approval: {
+                  ...(ask.callerOnly === true && { callerOnly: true }),
+                  interactionId: ask.interactionId,
+                  ...(ask.remember !== undefined && { remember: ask.remember }),
+                  request: ask.request,
+                  ...(responseAuth.has(ask.interactionId) && { responseAuth: true }),
+                },
+                kind: "awaiting_approval",
+              }
+            : (work.get(callId)?.phase ?? { kind: "pending" }),
+      });
+    }
+  }
+  if (Array.isArray(step.tasks)) {
+    for (const task of step.tasks) {
+      if (!isObject(task) || typeof task.callId !== "string") continue;
+      const existing = work.get(task.callId);
+      work.set(task.callId, {
+        call: existing?.call ?? callOf(task),
+        phase: settled(task.callId) ? existing!.phase : { kind: "running_task", task },
+      });
+    }
+  }
+  for (const [callId, entry] of work) {
+    const driver = drivers.get(callId);
+    if (driver !== undefined && entry.phase.kind !== "settled") {
+      entry.phase = { driver, kind: "running_driver" };
+      drivers.delete(callId);
+    }
+  }
+  const assistant = messages.flatMap((message) => {
+    if (!isObject(message) || message.role !== "tool" || !Array.isArray(message.content))
+      return [message];
+    const kept = message.content.filter(
+      (part) =>
+        !isObject(part) ||
+        part.type !== "tool-result" ||
+        typeof part.toolCallId !== "string" ||
+        !work.has(part.toolCallId),
+    );
+    return kept.length === 0 ? [] : [{ ...message, content: kept }];
+  });
+  return {
+    assistant,
+    ...(step.endsTurn === true && { endsTurn: true }),
+    ...(step.excludedTools !== undefined && { excludedTools: step.excludedTools }),
+    key: step.event,
+    ...(isObject(step.program) &&
+      typeof step.program.callId === "string" && { owner: step.program.callId }),
+    ...(step.requester !== undefined && { requester: step.requester }),
+    work: Object.fromEntries(work),
+  };
+}
 
 function withDefinitionRecords(checkpoint: CheckpointRecord): CheckpointRecord {
   const context = checkpoint.serializedContext;

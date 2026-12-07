@@ -95,7 +95,7 @@ describe("saved tool history", () => {
         },
       );
       const first = await run(initial);
-      expect(first.next).toBeNull();
+      expect(first.outcome.kind).toBe("settled");
       expect(results(first.session.history)).toEqual(
         partial ? [sibling, unknownResult] : [unknownResult],
       );

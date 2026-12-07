@@ -133,13 +133,13 @@ CI.
    They also require proper and legible documentation.
 
 2. **The core is lean and powerful**. The framework core should be simple yet highly
-   expressible i.e., `eve` can be built with `eve`. `packages/eve/src/kernel/` is a
-   pure, synchronous state machine (`advance(state, event) -> { state, effect }`)
-   driven by the host effect interpreter (`runKernel` in `execution/kernel-host.ts`).
-   Do not add I/O, vendor/provider logic, `#context` reads, or `async` code to
-   `packages/eve/src/kernel/`—add a `KernelEffect` variant and implement its handler
-   in `packages/eve/src/execution/`. `pnpm guard:invariants` enforces these
-   boundaries at zero baseline (Rules 50–51, 60–63, 70–71).
+   expressible i.e., `eve` can be built with `eve`. `packages/eve/src/kernel/` holds
+   pure, synchronous decision functions (`decideNext`, `decideAfterModel`, `sessionWait`,
+   `parksBeforeTurn`, `work-phase`, `session-state`) called by the straight-line host orchestrator
+   (`driveKernel` in `execution/kernel-host.ts`). Do not add I/O, vendor/provider logic,
+   `#context` reads, or `async` code to `packages/eve/src/kernel/`—return a decision
+   and perform its I/O in `packages/eve/src/execution/`. `pnpm guard:invariants`
+   enforces these boundaries at zero baseline (Rules 50–51, 60–63, 70–71).
 
 3. **KISS**. Keep things simple. If there are 5 ways to do something, the simplest
    and more obvious one should be the preferred option. Code should be legible and
