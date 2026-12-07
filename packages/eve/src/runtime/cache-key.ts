@@ -2,7 +2,7 @@ import {
   getRuntimeCompiledArtifactsCacheKey,
   type RuntimeCompiledArtifactsSource,
 } from "#runtime/compiled-artifacts-source.js";
-import { resolveRuntimeCompilerArtifactPaths } from "#runtime/loaders/artifact-paths.js";
+import { resolveRuntimeCompilerArtifactPaths } from "#runtime/loaders/bundled-artifacts.js";
 import {
   type BundledCompiledArtifacts,
   readBundledCompiledArtifacts,

@@ -33,8 +33,9 @@ import { handleDevSessionCreateRequest } from "#internal/nitro/routes/dev-sessio
 import type { DevelopmentNitroArtifactsConfig } from "#internal/nitro/routes/runtime-artifacts.js";
 import { EVE_DEV_RUNTIME_ARTIFACTS_ROUTE_PATH } from "#protocol/routes.js";
 import { localDev, routeAuth } from "#public/channels/auth.js";
-import { loadCompiledManifest } from "#runtime/loaders/manifest.js";
+import { loadHostMetadata } from "#runtime/loaders/bundled-artifacts.js";
 import { holdSessionAgent, type SessionAgent } from "#runtime/sessions/session-agent.js";
+import { ROOT_COMPILED_AGENT_NODE_ID } from "#shared/agent-node-id.js";
 
 export interface InProcessHttpServerOptions {
   readonly agent: SessionAgent;
@@ -254,15 +255,13 @@ export async function startInProcessHttpServer(
         throw new Error("In-process HTTP server requires a compiled agent bundle.");
       }
       const source = compiled.compiledArtifactsSource;
-      const manifest =
-        source.kind === "memory"
-          ? source.manifest
-          : await loadCompiledManifest({
-              compiledArtifactsSource: source,
-            });
+      const hostMetadata =
+        compiled.hostMetadata ?? (await loadHostMetadata({ compiledArtifactsSource: source }));
+      const rootNodeMeta = hostMetadata.nodes[ROOT_COMPILED_AGENT_NODE_ID]!;
       const artifactsConfig = resolveArtifactsConfig();
       const routeTable = createHostRouteTable({
-        manifest,
+        channelRoutes: rootNodeMeta.channelRoutes,
+        graph: compiled.graph,
         mode: "development",
         scheduleRegistrations: [],
         vercel: false,

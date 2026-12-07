@@ -16,7 +16,7 @@ import {
 
 describe("resolveRuntimeCompiledArtifactsVersionedCacheKey", () => {
   it("follows the bundled snapshot installed in the runtime session", async () => {
-    const { manifest, moduleMap } = await compileFromMemory({
+    const { graph, hostMetadata } = await compileFromMemory({
       agentRoot: "/tmp/app/agent",
       appRoot: "/tmp/app",
       model: "openai/gpt-5.4",
@@ -27,9 +27,9 @@ describe("resolveRuntimeCompiledArtifactsVersionedCacheKey", () => {
 
     await withRuntimeSession(session, async () => {
       setRuntimeSessionCompiledArtifacts(session, {
-        manifest,
+        graph,
+        hostMetadata,
         metadata: compileMetadata("initial-graph"),
-        moduleMap,
       });
       await expect(resolveRuntimeCompiledArtifactsVersionedCacheKey(source)).resolves.toBe(
         "bundled:initial-graph",
@@ -39,9 +39,9 @@ describe("resolveRuntimeCompiledArtifactsVersionedCacheKey", () => {
       );
 
       setRuntimeSessionCompiledArtifacts(session, {
-        manifest,
+        graph,
+        hostMetadata,
         metadata: compileMetadata("updated-graph"),
-        moduleMap,
       });
       await expect(resolveRuntimeCompiledArtifactsVersionedCacheKey(source)).resolves.toBe(
         "bundled:updated-graph",
@@ -53,7 +53,7 @@ describe("resolveRuntimeCompiledArtifactsVersionedCacheKey", () => {
 function compileMetadata(sourceGraphHash: string): CompileMetadata {
   const digest = { path: "artifact", sha256: "digest" };
   return {
-    compile: { manifest: digest, moduleMap: digest },
+    compile: { agentEntry: digest },
     discovery: {
       diagnostics: digest,
       manifest: digest,

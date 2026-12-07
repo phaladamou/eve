@@ -6,7 +6,7 @@ import {
 } from "#compiler/artifact-contract.js";
 import type { RuntimeCompiledArtifactsSource } from "#runtime/compiled-artifacts-source.js";
 import { formatValidationError } from "#runtime/validation.js";
-import { resolveRuntimeCompilerArtifactPaths } from "#runtime/loaders/artifact-paths.js";
+import { resolveRuntimeCompilerArtifactPaths } from "#runtime/loaders/bundled-artifacts.js";
 import { readBundledCompiledArtifacts } from "#runtime/loaders/bundled-artifacts.js";
 
 const compileArtifactDigestSchema = z
@@ -20,8 +20,7 @@ const compileMetadataSchema: z.ZodType<CompileMetadata> = z
   .object({
     compile: z
       .object({
-        manifest: compileArtifactDigestSchema,
-        moduleMap: compileArtifactDigestSchema,
+        agentEntry: compileArtifactDigestSchema,
       })
       .strict(),
     discovery: z
