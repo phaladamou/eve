@@ -16,10 +16,9 @@ import {
 import type { NormalizedChannelCorsOptions } from "#channel/cors.js";
 import type { WebSocketRouteHooks } from "#channel/routes.js";
 import { registerInProcessRuntime, registerInProcessSubscriptions } from "#execution/hosts.js";
-import { createInProcessRuntime, type InProcessRuntime } from "#execution/in-process/runtime.js";
-import { passThroughBoundary } from "#execution/in-process/step-boundary.js";
-import { createInProcessSubscriptionOwners } from "#execution/in-process/subscriptions.js";
-import { dispatchInProcessWebhook } from "#execution/in-process/workflow-shim.js";
+import { createLocalRuntime, type LocalRuntime } from "#execution/local/runtime.js";
+import { createInProcessSubscriptionOwners } from "#execution/local/subscriptions.js";
+import { dispatchInProcessWebhook } from "#execution/local/workflow-shim.js";
 import { DEVELOPMENT_WORKFLOW_SECRET_ENV } from "#internal/application/dev-transport.js";
 import { handleDevelopmentModelCredentialRequest } from "#internal/model-auth/development-broker-server.js";
 import { stampDevelopmentClientAddress } from "#internal/nitro/dev-client-address.js";
@@ -48,14 +47,14 @@ export interface InProcessHttpServerOptions {
   readonly onResume?: () => Promise<void>;
   readonly port?: number;
   readonly readRevision?: () => Promise<string>;
-  readonly runtime?: InProcessRuntime;
+  readonly runtime?: LocalRuntime;
   readonly server?: Server;
   readonly serverId?: string;
 }
 
 export interface InProcessHttpServerHandle {
   readonly port: number;
-  readonly runtime: InProcessRuntime;
+  readonly runtime: LocalRuntime;
   readonly url: string;
   handleRequest(req: IncomingMessage, res: ServerResponse): void;
   handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer): void;
@@ -157,7 +156,7 @@ export async function startInProcessHttpServer(
 
   const ownsRuntime = options.runtime === undefined;
   let release: (() => void) | undefined;
-  let runtime: InProcessRuntime | undefined = options.runtime;
+  let runtime: LocalRuntime | undefined = options.runtime;
   let unregisterRuntime: (() => void) | undefined;
   let unregisterSubscriptions: (() => void) | undefined;
   let subscriptions: ReturnType<typeof createInProcessSubscriptionOwners> | undefined;
@@ -221,10 +220,7 @@ export async function startInProcessHttpServer(
     });
     release = agent.reference.kind === "runtime" ? holdSessionAgent(agent) : () => {};
     if (runtime === undefined) {
-      runtime = createInProcessRuntime(
-        { agent: liveAgent },
-        { callbackBaseUrl: url, stepBoundary: passThroughBoundary },
-      );
+      runtime = createLocalRuntime({ agent: liveAgent }, { callbackBaseUrl: url });
       unregisterRuntime = registerInProcessRuntime(runtime);
       subscriptions = createInProcessSubscriptionOwners();
       unregisterSubscriptions = registerInProcessSubscriptions(subscriptions.owners);
