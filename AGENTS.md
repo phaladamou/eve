@@ -68,6 +68,7 @@ pnpm typecheck          # TypeScript across the workspace
 pnpm lint               # oxlint (auto-fixes)
 pnpm fmt                # oxfmt
 pnpm guard:invariants   # mechanical code-invariant checks (runs in CI)
+pnpm guard:eve-core     # @eve/core Rolldown closure, bundle budget, and banned type-edge ratchet
 pnpm guard:docs-budget  # fixes and internal changes don't grow docs (pre-commit and CI)
 pnpm docs:check         # docs frontmatter, nav, and 20 KB per-page size guard
 
@@ -197,9 +198,42 @@ CI.
     [`packages/eve/src/internal/nitro/AGENTS.md`](./packages/eve/src/internal/nitro/AGENTS.md)
     when touching `internal/nitro/`.
 
-Machine-checkable invariants are enforced by `pnpm guard:invariants`, which
-runs in Vercel CI. If the guard fails, fix the violation rather than
-editing the baseline — baselines may only shrink.
+12. **Keep `@eve/core` sealed behind narrow `HostPorts`.** `pnpm guard:eve-core`
+    bundles `embed/core-entry.ts` with Rolldown in CI to enforce core's real
+    closure, bundle budget, and ratcheted banned type-import ceiling. Define
+    `HostPorts` as narrow, core-owned interfaces—never `typeof <non-core impl>`,
+    never new ambient globals, and no new `StepRuntime`/`SessionStore` control
+    callbacks that let host code drive core session transitions.
+
+13. **One fact, one home.** Every piece of session state has a single authority:
+    `CallReceipt` owns call settlement, `kernel/wait.ts` (`sessionWait()`) is
+    the sole wait authority, and `kernel/decide.ts` (`decideNext()`) drives a
+    straight-line host loop. Do not add shadow ledgers, duplicate wait predicates,
+    or phase-machine ping-pong.
+
+14. **Intent before effect, generation-scoped ownership.** Durable hosts persist
+    intent before irreversible local side effects, publish each commit as an
+    atomic prefix, and scope reply/waiter ownership to the active fence (generation) and
+    `deliveryId` so concurrent or retried deliveries cannot strand or cross-wire
+    callers.
+
+15. **Policy as harness, safety below `extends: false`.** Operational defaults
+    live as named layers in `defaultEveHarness` so users can override or disable
+    them. Config-declared safety invariants (`limits.sessionUsage`, approval
+    responder authorization, OAuth sign-in) and authored instructions/tools live
+    below `extends: false`. `defineHarness({ on })` is strictly observer-only
+    across hosts: handler errors are logged and never fail a turn.
+
+16. **Quarantine backcompat.** Keep legacy checkpoint and wire compatibility
+    under `packages/eve/src/backcompat/`, one folder per legacy format, and state
+    each folder's sunset condition in the changeset that adds it. Do not import
+    backcompat modules from `@eve/core`, `kernel/`, `harness/`, `definitions/`,
+    or `embed/`.
+
+Machine-checkable invariants are enforced by `pnpm guard:invariants` and
+`pnpm guard:eve-core`, which run in Vercel CI. If a guard fails, fix the
+violation rather than editing or raising the baseline — baselines may only
+shrink.
 
 ## Research plans
 
@@ -269,6 +303,13 @@ do not rebuild it.
 
 Do not commit fixture trees under `packages/eve/test/fixtures/` — scenario app
 content is defined inline as `ScenarioAppDescriptor` objects (CI enforces this).
+
+**Test truth over ceremony.** Prefer real `createCoreSession` +
+`createScriptedModel` + `memory()` sessions over synthetic host simulators. Rely
+on the global unit `registerStreamContractChecker` to verify stream contracts.
+Never put assertions inside observer or event callbacks whose thrown errors the
+runtime catches and logs—collect violations and assert them outside the
+callback. Never add test-only hooks or flags to production signatures.
 
 ## End-to-end tests
 
